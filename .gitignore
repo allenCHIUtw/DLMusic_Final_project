@@ -221,3 +221,19 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ----------------------------------------------------------------
+# DLMusic Final Project specific ignores
+.config
+data/
+runs/
+*.pt
+*.pkl
+*.npz
+*.tmp
+*.wav
+*.mid
+*.plt
+.plt
+demo.html
+
