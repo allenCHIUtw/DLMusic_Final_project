@@ -8,5 +8,6 @@ soundfile
 tensorboard
 matplotlib
 
-# 選用套件（僅在使用 --f0 crepe 或 legacy/analysis/hum_f0.py 時需要）
-# torchcrepe
+# 選用套件
+# torchcrepe   # 僅在使用 --f0 crepe 或 legacy/analysis/hum_f0.py 時需要
+# wandb        # 僅在使用 train_v5a3.py --wandb 時需要

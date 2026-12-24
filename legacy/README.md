@@ -14,6 +14,24 @@
 | `src/generate.py` | `legacy/src/generate.py` | v1/v2 推論與試聽腳本 |
 | `analysis/hum_f0.py` | `legacy/analysis/hum_f0.py` | 早期使用 torchcrepe 的 F0 誤差拆解工具 |
 
+## `legacy/v3_ah/`：未被 `v5a3` 與 `paper_metrics` 引用的 v3 / v3.5 / v3_AH 腳本
+
+以下 7 支檔案在升版至 `v5a3` 後已無任何現行模組匯入，改為歸檔保存（不直接刪除，以便未來需要重訓對照組或查閱歷史邏輯時參考）：
+
+| 原路徑 | 歸檔路徑 | 說明 |
+| :--- | :--- | :--- |
+| `src/train_v3.py` | `legacy/v3_ah/src/train_v3.py` | v3 訓練腳本（已被 `src/train_v5a3.py` 取代） |
+| `src/train_v35.py` | `legacy/v3_ah/src/train_v35.py` | v3.5 / v3_AH 訓練腳本（已被 `src/train_v5a3.py` 取代） |
+| `src/demo_v3.py` | `legacy/v3_ah/src/demo_v3.py` | v3 多風格對比 Demo（已被 `src/demo_v5a3.py` / `infer_v5a3.py` 取代） |
+| `src/pack_demo_v3.py` | `legacy/v3_ah/src/pack_demo_v3.py` | 打包 v3 `showcase.html` 的單次工具 |
+| `dataloader/augment_v35.py` | `legacy/v3_ah/dataloader/augment_v35.py` | v3_AH POP909 增強（已被 `dataloader/augment_v5a3.py` 取代） |
+| `dataloader/humtrans_v35.py` | `legacy/v3_ah/dataloader/humtrans_v35.py` | v3.5 ErrorBank / 真人樣本（已被 `dataloader/hum_data_v5a3.py` 取代） |
+| `analysis/h2_interaction_v35.py` | `legacy/v3_ah/analysis/h2_interaction_v35.py` | v3_AH H2 2×2 交互作用檢定 |
+
+> **刻意保留於主目錄的 9 支 `v3` 檔案**：
+> - `analysis/fit_degrade_v3.py`：`v5a3` 仍沿用它擬合退化參數檔 `runs/hum_fit_v3/fit.json`。
+> - `dataloader/{POPloader_v3, hum_degrade_v3, humtrans_v3}.py`、`models/{hum_chord_transformer_v3, style_loss_v3}.py`、`src/{generate_v3, real_hum_v3, validate_v3}.py`：仍被 `experiments/paper_metrics/evaluate.py` 直接匯入，且可做 `v3_AH` 舊 checkpoint 的推論與評估。
+
 > **注意**：
 > 1. 原本主線程式中有用到的共用函式與常數，在搬遷時已抽出成乾淨的共用模組：`dataloader/pop_common.py`、`models/common_layers.py`、`src/eval_utils.py`、`analysis/f0_utils.py`。
 > 2. 此處檔案保留原始寫法（包含原始 `from Models...` 匯入與舊路徑），若需執行舊版程式請從原專案環境或手動調整路徑後再執行。

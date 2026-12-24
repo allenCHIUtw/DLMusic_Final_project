@@ -108,3 +108,5 @@ python src/demo_v3.py runs/v35_rel_lam0.5_bank0.5_real0.5_s0_aug_thfit --fit $T 
 - **[docs/experiments_and_limitations.md](docs/experiments_and_limitations.md)**：資料集切分防漏規則、既有實驗結果（H1–H4、真人 `hum_acc`）與已知限制
 - **[docs/extending_guide.md](docs/extending_guide.md)**：組員後續接手修改介面地圖（換前端、修 H2 相對和弦、改解碼、擴充伴奏）
 - **[docs/meeting_checklist.md](docs/meeting_checklist.md)**：向學長交接開會時必問的資產與確認清單
+- **[docs/v5a3_overview.md](docs/v5a3_overview.md)**：**`v5a3` 整併導讀**（逐格和弦 token、`POP909-CL` 支援、自由速度 `--arch {v5a1, v5a2}`、`runlog` 與評估工具；詳見 [v5a3_readme.md](docs/v5a3_readme.md) 與 [v5a3_spec.md](docs/v5a3_spec.md)）
+- **[experiments/paper_metrics/README.md](experiments/paper_metrics/README.md)**：論文指標評估腳本說明

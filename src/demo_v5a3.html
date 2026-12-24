@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hum2Edit V5A3</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2733;--sub:#5d6b7a;--line:#d9dfe6;--mel:#1f6fb4;--hum:#c77700;--cut:#b8392c;--soft:#e8eef5}
+@media(prefers-color-scheme:dark){:root{--bg:#14181d;--card:#1c2229;--ink:#e6ebf0;--sub:#9aa7b4;--line:#323b45;--mel:#66aee8;--hum:#efa53a;--cut:#ec7a6c;--soft:#26303a}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif}
+main{max-width:960px;margin:0 auto;padding:28px 18px 60px}
+h1{font-size:1.5rem;margin:0}
+h2{font-size:1.08rem;margin:0 0 12px}
+p{margin:0 0 12px}
+.sub{color:var(--sub);font-size:.9rem}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin-top:18px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+label{display:grid;gap:3px;font-size:.88rem;color:var(--sub)}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;padding:7px 10px;min-height:40px}
+input[type=number]{width:92px}
+input[type=range]{padding:0;width:150px}
+button{cursor:pointer}
+button:hover:not(:disabled){border-color:var(--mel)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--mel);outline-offset:2px}
+.main{background:var(--mel);border-color:var(--mel);color:var(--card);font-weight:600}
+.rec{border-color:var(--cut);color:var(--cut)}
+.rec.on{background:var(--cut);color:var(--card)}
+#bars{display:flex;flex-wrap:wrap;gap:3px;margin:14px 0 8px}
+#bars button{width:34px;min-height:38px;padding:0;font-size:.75rem;border-radius:5px;background:var(--soft);border-color:transparent;font-variant-numeric:tabular-nums}
+#bars .rest{color:var(--sub);background:transparent;border-color:var(--line)}
+#bars .cut{background:var(--cut);color:var(--card)}
+#bars .brk{margin-left:12px}
+audio{width:100%;height:38px;display:block}
+.clip{display:grid;grid-template-columns:minmax(150px,230px) 1fr auto;gap:12px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
+.clip:first-child{border-top:0}
+.clip.hero{font-weight:600}
+a{color:var(--mel)}
+#fig{width:100%;border-radius:8px;margin-top:14px;background:#fff}
+.msg{min-height:1.6em;margin:10px 0 0}
+.err{color:var(--cut)}
+canvas{width:100%;height:60px;display:block;background:var(--soft);border-radius:7px;margin-top:12px}
+@media(max-width:620px){.clip{grid-template-columns:1fr}}
+</style>
+<main>
+<h1>用哼唱改寫一段旋律</h1>
+<p class="sub">選一段切掉，自由地哼出新的旋律，不用跟節拍器。模型會跟著你的走向，把節奏放回原曲的拍子。<br><span id="model"></span></p>
+
+<section>
+<h2>選歌與要切掉的小節</h2>
+<div class="row">
+<label>歌曲編號<input id="song" list="songs" value="050" size="6"><datalist id="songs"></datalist></label>
+<label>切掉幾小節<input id="n" type="number" min="0" max="12" value="4"></label>
+<label>填回幾小節<input id="m" type="number" min="1" max="12" value="4"></label>
+<button id="listen">聽這一段</button>
+</div>
+<div id="bars" role="group" aria-label="小節"></div>
+<p class="sub">點一個小節當作切口起點。紅色 = 會被切掉；空心 = 原本沒有旋律。</p>
+<audio id="ctx" controls hidden></audio>
+<p id="msg1" class="msg" role="status"></p>
+</section>
+
+<section>
+<h2>哼唱</h2>
+<div class="row">
+<button id="rec" class="rec">開始錄音</button>
+<label>或上傳音檔<input id="file" type="file" accept="audio/*"></label>
+<button id="clear" hidden>不用這段錄音</button>
+</div>
+<canvas id="wave" width="1800" height="120" hidden></canvas>
+<audio id="mine" controls hidden style="margin-top:10px"></audio>
+<p id="msg2" class="msg sub" role="status">還沒有錄音。直接補全的話，會用原旋律模擬一段速度不穩的哼唱。</p>
+</section>
+
+<section>
+<h2>補全</h2>
+<div class="row">
+<label>和弦<select id="chord"><option value="keep">沿用原本的和弦</option><option value="off">不給和弦</option><option value="own">自己輸入</option></select></label>
+<label id="ownbox" hidden>每小節一個<input id="own" placeholder="C:maj A:min F:maj G:7" size="24"></label>
+<label>隨機種子<input id="seed" type="number" value="0" min="0"></label>
+<label>變化程度 <span id="tv">0.2</span><input id="temp" type="range" min="0.1" max="1.2" step="0.1" value="0.2"></label>
+<button id="run" class="main">開始補全</button>
+</div>
+<p id="msg3" class="msg" role="status"></p>
+<div id="out" hidden>
+<div id="clips"></div>
+<p style="margin-top:12px"><a id="full" download>下載整首 MIDI</a></p>
+<img id="fig" alt="哼唱音高、原曲與補全的鋼琴捲簾圖">
+</div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);let info=null,bar=20,wav=null,req=0;
+const say=(id,t,err)=>{$(id).textContent=t;$(id).classList.toggle('err',!!err)};
+async function api(url,opt){const r=await fetch(url,opt);const j=await r.json().catch(()=>({error:'伺服器沒有正確回應'}));if(!r.ok)throw Error(j.error||r.status);return j}
+function draw(){
+ if(!info)return;const n=+$('n').value;const box=$('bars');box.textContent='';let i=0;
+ info.segments.forEach((seg,s)=>seg.forEach((mel,k)=>{const b=document.createElement('button'),me=i++;b.textContent=me;
+  b.className=(mel?'':'rest ')+(me>=bar&&me<bar+Math.max(n,0)?'cut ':'')+(k===0&&s?'brk':'');
+  b.setAttribute('aria-label','第 '+me+' 小節');b.setAttribute('aria-pressed',me===bar);
+  b.onclick=()=>{bar=me;draw();$('ctx').hidden=true;$('bars').children[me].focus()};box.append(b)}));
+}
+async function load(){const my=++req;try{const r=await api('/api/song?id='+encodeURIComponent($('song').value));if(my!==req)return;
+ info=r;bar=Math.min(bar,Math.max(1,info.segments.flat().length-9));say('msg1',info.segments.flat().length+' 小節，約 '+Math.round(info.bpm)+' BPM');draw()}catch(e){if(my===req){info=null;$('bars').textContent='';say('msg1',e.message,1)}}$('ctx').hidden=true}
+$('song').onchange=load;
+let last=$('n').value;
+$('n').oninput=()=>{if($('m').value===last||$('m').value==='')$('m').value=Math.max(1,+$('n').value);last=$('n').value;draw()};
+$('listen').onclick=async()=>{try{const r=await api('/api/context?'+new URLSearchParams({id:$('song').value,bar,n:$('n').value}));$('ctx').src=r.url;$('ctx').hidden=false;$('ctx').play().catch(()=>{})}catch(e){say('msg1',e.message,1)}};
+$('chord').onchange=()=>$('ownbox').hidden=$('chord').value!=='own';
+$('temp').oninput=()=>$('tv').textContent=$('temp').value;
+
+function toWav(x,sr){const b=new DataView(new ArrayBuffer(44+x.length*2)),s=(o,t)=>[...t].forEach((c,i)=>b.setUint8(o+i,c.charCodeAt(0)));
+ s(0,'RIFF');b.setUint32(4,36+x.length*2,true);s(8,'WAVEfmt ');b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,1,true);
+ b.setUint32(24,sr,true);b.setUint32(28,sr*2,true);b.setUint16(32,2,true);b.setUint16(34,16,true);s(36,'data');b.setUint32(40,x.length*2,true);
+ for(let i=0;i<x.length;i++)b.setInt16(44+i*2,Math.max(-1,Math.min(1,x[i]))*32767,true);return new Blob([b],{type:'audio/wav'})}
+function use(x,sr){
+ if(x.length<sr*.5)return say('msg2','錄音太短，請再錄一次。',1);
+ if(x.length>sr*60)return say('msg2','錄音超過 60 秒，請縮短。',1);
+ wav=toWav(x,sr);$('mine').src=URL.createObjectURL(wav);$('mine').hidden=$('wave').hidden=$('clear').hidden=false;
+ const c=$('wave'),g=c.getContext('2d'),w=c.width,h=c.height;g.clearRect(0,0,w,h);g.fillStyle=getComputedStyle(document.body).getPropertyValue('--hum');
+ let pk=1e-4;for(const v of x)pk=Math.max(pk,Math.abs(v));
+ for(let i=0;i<w;i+=3){let p=0;for(let j=Math.floor(i/w*x.length);j<(i+3)/w*x.length;j++)p=Math.max(p,Math.abs(x[j]||0));const t=Math.max(2,p/pk*h*.9);g.fillRect(i,(h-t)/2,2,t)}
+ say('msg2',(x.length/sr).toFixed(1)+' 秒。頭尾的空白會自動剪掉。'+(pk<.02?' 音量很小，可能抓不到音高。':''))}
+$('clear').onclick=()=>{wav=null;$('mine').hidden=$('wave').hidden=$('clear').hidden=true;$('file').value='';say('msg2','會用原旋律模擬一段速度不穩的哼唱。')};
+$('file').onchange=async()=>{const f=$('file').files[0];if(!f)return;const ac=new AudioContext();try{const a=await ac.decodeAudioData(await f.arrayBuffer());
+ const x=new Float32Array(a.length);for(let c=0;c<a.numberOfChannels;c++){const d=a.getChannelData(c);for(let i=0;i<x.length;i++)x[i]+=d[i]/a.numberOfChannels}use(x,a.sampleRate)}catch{say('msg2','瀏覽器讀不懂這個音檔，請換成 WAV 或 MP3。',1)}finally{ac.close()}};
+let R=null;
+$('rec').onclick=async()=>{
+ if(R){const r=R;R=null;clearInterval(r.t);r.node.disconnect();r.src.disconnect();r.st.getTracks().forEach(t=>t.stop());const sr=r.ac.sampleRate;r.ac.close();
+  $('rec').textContent='重新錄音';$('rec').classList.remove('on');$('run').disabled=false;
+  const x=new Float32Array(r.buf.reduce((s,b)=>s+b.length,0));let o=0;for(const b of r.buf){x.set(b,o);o+=b.length}return use(x,sr)}
+ if(!navigator.mediaDevices)return say('msg2','瀏覽器只允許在 localhost 或 https 錄音。請用 http://localhost 開啟，或改用上傳。',1);
+ document.querySelectorAll('audio').forEach(a=>a.pause());$('rec').disabled=true;
+ try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  const ac=new AudioContext(),src=ac.createMediaStreamSource(st),node=ac.createScriptProcessor(4096,1,1),buf=[],t0=Date.now();
+  node.onaudioprocess=e=>buf.push(new Float32Array(e.inputBuffer.getChannelData(0)));src.connect(node);node.connect(ac.destination);
+  R={st,ac,src,node,buf};R.t=setInterval(()=>{say('msg2','錄音中 '+((Date.now()-t0)/1000).toFixed(0)+' 秒，哼完按停止。');if(Date.now()-t0>58000)$('rec').click()},250);
+  $('rec').textContent='停止錄音';$('rec').classList.add('on');$('run').disabled=true
+ }catch(e){say('msg2','無法使用麥克風（'+e.name+'）。請檢查瀏覽器權限，或改用上傳。',1)}finally{$('rec').disabled=false}};
+
+$('run').onclick=async()=>{
+ $('run').disabled=true;say('msg3',wav?'分析哼唱並補全中…第一次會比較久。':'補全中…');
+ const q=new URLSearchParams({id:$('song').value,bar,n:$('n').value,m:$('m').value,seed:$('seed').value||0,temperature:$('temp').value,chord:$('chord').value==='own'?$('own').value:$('chord').value});
+ try{const r=await api('/api/run?'+q,{method:'POST',body:wav||''});
+  const box=$('clips');box.textContent='';
+  for(const c of r.clips){const d=document.createElement('div');d.className='clip'+(c.name==='fill'?' hero':'');
+   const s=document.createElement('span');s.textContent=c.label;const a=document.createElement('audio');a.controls=true;a.src=r.base+c.name+'.wav';a.setAttribute('aria-label',c.label);
+   const l=document.createElement('a');l.href=r.base+c.name+'.mid';l.download='';l.textContent='MIDI';d.append(s,a,l);box.append(d)}
+  $('full').href=r.base+'full_song.mid';$('fig').src=r.base+'result.png';$('out').hidden=false;
+  say('msg3',['哼唱自動移調 '+(r.shift>0?'+':'')+r.shift+' 半音。',...r.warn].join(' '))
+ }catch(e){say('msg3',e.message,1)}finally{$('run').disabled=false}};
+document.addEventListener('play',e=>document.querySelectorAll('audio').forEach(a=>a!==e.target&&a.pause()),true);
+api('/api/info').then(r=>{$('model').textContent='模型：'+r.model;for(const s of r.songs){const o=document.createElement('option');o.value=s;$('songs').append(o)}load()}).catch(e=>say('msg1',e.message,1));
+</script>
+</html>
