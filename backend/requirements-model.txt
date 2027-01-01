@@ -1,0 +1,9 @@
+# Install separately when a compatible checkpoint is available.
+torch>=2.6,<3
+torchaudio>=2.6,<3
+numpy>=1.26,<3
+librosa>=0.10,<1
+pretty-midi>=0.2.10,<1
+nnAudio>=0.3.3,<1
+mir_eval>=0.7,<1
+tqdm>=4.66,<5

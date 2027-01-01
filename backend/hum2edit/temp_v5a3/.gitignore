@@ -1,0 +1,3 @@
+# Keep this experiment's local weights out of Git without changing the root ignore file.
+*.pt
+*.pth

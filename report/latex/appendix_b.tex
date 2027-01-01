@@ -1,0 +1,66 @@
+% -----------------------------------------------
+% Appendix B: Web Interface Screenshots and Usage Walkthrough
+% Standalone single-column file included via \input{appendix_b} in main.tex.
+% -----------------------------------------------
+
+\section{Web Interface Screenshots and Usage Walkthrough}\label{app:web-interface}
+
+To support end-to-end usability testing beyond command-line inference, we built \textbf{Hum2Edit}, a browser-based MIDI editing interface implemented with \texttt{React~19}, \texttt{TypeScript}, and \texttt{Vite}. It connects to a local \texttt{FastAPI} backend providing Dynamic HumTrans transcription and the symbolic infilling backend over a switchable \texttt{mock}/\texttt{remote} service layer.
+
+\subsection{User Workflow}\label{app:workflow}
+
+The interface guides users through three sequential steps (\figref{fig:ui_select}--\figref{fig:ui_compare}):
+
+\begin{enumerate}
+  \item \textbf{Import MIDI and select a target span (\figref{fig:ui_select}).} Users upload a multi-track MIDI file (up to 10\,MB) or load the built-in 8-bar demo (\emph{Morning Sketch.mid}). Tracks are automatically assigned unique \texttt{MELODY}, \texttt{BRIDGE}, and \texttt{PIANO} roles by descending mean pitch. Users drag across the top bar ruler of the Canvas Piano Roll to highlight a contiguous target region $B$ (e.g., bars~3--4), and may inspect or double-click beats on the automatic chord track to edit chords or adjust the estimated key.
+  \item \textbf{Record or upload humming (\figref{fig:ui_hum}).} Users either record directly in the browser with a 4-beat tempo-following count-in metronome or upload an audio clip (WAV/MP3/M4A/WebM, up to 25\,MB) or pre-transcribed melody MIDI. Audio is trimmed to the exact duration of $B$ via an SVG waveform trimmer (padding trailing silence if needed, capped at 60\,s) and transcribed by Dynamic HumTrans (\texttt{cqt\_1d} or \texttt{harmonic\_cqt}). The resulting 16th-note quantized melody is playable in the \emph{Melody Preview} Piano Roll prior to generation.
+  \item \textbf{Compare, audition, and export (\figref{fig:ui_compare}).} Submitting the previewed melody invokes the prototype backend on $B$ and displays the \emph{Original} and \emph{Edited} versions with synchronized horizontal scrolling. Users can toggle between both versions while preserving the playhead position, discard the revision, download the edited MIDI, or accept it as the new base track for iterative editing (with one-step undo).
+\end{enumerate}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.56\textwidth]{figures/fig_app_step1_select.png}
+  \caption{Step 1--2: Imported MIDI (\emph{Morning Sketch.mid}), Canvas Piano Roll with bars~3--4 selected, and automatic editable chord track with key selector.}
+  \label{fig:ui_select}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{minipage}[t]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{figures/fig_app_step2_hum.png}
+    \caption{Step 2: Fixed-duration audio trimmer controls (top) and transcribed \emph{Melody Preview} (\texttt{cqt\_1d}, bottom).}
+    \label{fig:ui_hum}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{figures/fig_app_step3_compare.png}
+    \caption{Step 3: Synchronized \emph{Original} vs.\ \emph{Edited} comparison (CUDA). Bars outside bars~3--4 remain unchanged.}
+    \label{fig:ui_compare}
+  \end{minipage}
+\end{figure}
+
+\FloatBarrier
+\subsection{Implemented Frontend Features}\label{app:features}
+
+\tabref{tab:ui_features} summarizes the core frontend modules implemented across the team.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \begin{tabular}{@{}p{0.24\textwidth}p{0.71\textwidth}@{}}
+    \toprule
+    \textbf{Feature} & \textbf{Implementation Summary} \\
+    \midrule
+    Client-side playback & FluidSynth AudioWorklet synthesis with position-preserving A/B switching. \\
+    Canvas Piano Roll & Role-colored tracks, bar-ruler drag selection, and synchronized A/B scrolling. \\
+    Editable chord track & Automatic key/chord analysis with inline beat-level chord and key editing. \\
+    Metronome recording & Tempo-following 4-beat count-in with browser AEC/NS/AGC disabled. \\
+    Waveform trimmer & SVG trimmer locked to target bar duration with silence padding and preview. \\
+    MIDI preprocessing & Automatic track-role assignment, tempo mapping, and 16th-note quantization. \\
+    Service layer & Switchable \texttt{mock}/\texttt{remote} API modes for transcription and infilling. \\
+    \bottomrule
+  \end{tabular}
+  \caption{Summary of key features implemented in the Hum2Edit frontend.}
+  \label{tab:ui_features}
+\end{table}

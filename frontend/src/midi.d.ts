@@ -1,0 +1,10 @@
+import type { Midi, BarRange } from './types';
+export function parseMidi(buffer: ArrayBuffer, allowEmpty?: boolean): Midi;
+export function makeBars(midi: Midi): Midi['bars'];
+export function tickToSeconds(midi: Midi, tick: number): number;
+export function secondsToTick(midi: Midi, seconds: number): number;
+export function makeDemo(): Midi;
+export function mockHum(): Midi;
+export function mockEdit(midi: Midi, range: BarRange): Midi;
+export function encodeMidi(midi: Midi): Uint8Array<ArrayBuffer>;
+export function spliceMidiTime(midi: Midi, start: number, end: number, insertedTicks: number): Midi;

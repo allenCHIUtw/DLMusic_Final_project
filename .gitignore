@@ -237,3 +237,10 @@ runs/
 .plt
 demo.html
 
+# Frontend / Backend build artifacts & external checkouts
+node_modules/
+dist/
+*.tsbuildinfo
+backend/vendor/humming_transcription/
+backend/models/
+

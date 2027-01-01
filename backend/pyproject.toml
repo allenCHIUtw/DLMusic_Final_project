@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hum2edit-pipeline"
+version = "0.1.0"
+description = "Modular music training and inference orchestration"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+midi = ["mido>=1.3,<2"]
+tokenizer = ["numpy>=1.26,<3"]
+training = ["numpy>=1.26,<3", "mido>=1.3,<2", "torch>=2.6,<3"]
+
+[project.scripts]
+hum2edit = "hum2edit.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["hum2edit*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "backend/test_server.py"]
+pythonpath = [".", "backend"]

@@ -1,112 +1,109 @@
-# DLMusic Final Project — Humming & Chord Conditioned MIDI Infilling (`v3` / `v3.5` / `v3_AH`)
+# Hum2Edit — Humming-Guided Symbolic Music Infilling for Local MIDI Editing
 
-本專案為台大 DL Music 期末專題小組共用倉庫，基於學長先期實作之 [`allenCHIUtw/DLMusic115-1_FinalProject_Xpe`](https://github.com/allenCHIUtw/DLMusic115-1_FinalProject_Xpe)（commit `c5c334f`）整理、補齊繁體中文註解與技術文件並搬遷而來，作為組內後續開發與實驗的統一基準線（Baseline）。
+**DLMusic Final Project · Group 15**  
+作者：**Ching-Ming Hu (胡景明)、Shih-Lun Chiu (邱士倫)、Hui-Ping Chen (陳薈評)、Chi-Lun Lo (羅啟倫)**
 
----
+本倉庫整合 **Hum2Edit** 期末專題的完整成果，包含符號音樂補全模型程式碼（`v3` / `v3_AH` / `v5a3`）、瀏覽器端互動式前端、FastAPI + Dynamic HumTrans 後端、論文實驗評估腳本，以及最終繳交的 ISMIR 格式專題報告與 LaTeX 原始碼。
 
-## 核心概念（為何和原始提案圖一不同？）
-
-原本組內提案（見 [docs/assets/proposal_arch_fig1.png](docs/assets/proposal_arch_fig1.png)）規劃使用 **Dynamic HumTrans + Encoder–Decoder Transformer**；學長實際完成的 `v3` → `v3.5 (v3_h)` → `v3_AH` 架構（見 [docs/assets/v3_ah_arch_fig2.png](docs/assets/v3_ah_arch_fig2.png)）則採用更緊湊且專為多軌符號補全設計的路線：
-
-- **8 層雙向 Transformer**（預設 `d=256`、`H=8`，約 **10.8M** 參數），每層以 `tanh(α)` 閘控 Cross-Attention 融入哼唱特徵。
-- **16 分音符格點化 + 四聲部因式分解 Token**：每格為 `(mel, bass, harm, vel)`，並於遮罩區注入小節級和弦嵌入（`none / abs / rel`）。
-- **哼唱去中位數相對編碼**：只把哼唱轉成相對旋律輪廓，調性與和聲交由前後文 A/C 與和弦決定。
-- **三源混訓（`v3_AH`）**：參數化退化模擬器 $g(\cdot;\theta_g,\sigma)$ + HumTrans **真實誤差移植 (A)** + **真人哼唱樣本 (C)** + **POP909 移調／力度增強**，搭配可微閉式時頻風格損失 $\mathcal{L}_{\text{style}}$。
-
-完整架構解析與公式對照請先閱讀 👉 **[docs/architecture.md](docs/architecture.md)**。
+- 📄 **最終報告 PDF**：[report/Hum2Edit_Final_Report.pdf](report/Hum2Edit_Final_Report.pdf)
+- 📝 **LaTeX 原始碼**：[report/latex/main.tex](report/latex/main.tex)
 
 ---
 
-## 目錄結構
+## 系統整體架構
 
-```text
-DLMusic_Final_project/
-├── README.md
-├── requirements.txt              # 核心套件相依（torch, librosa, mido 等）
-├── .env.example                  # POP909_ROOT / HUMTRANS_ROOT 環境變數範本
-├── models/                       # （由原 Models/ 統一改為全小寫）
-│   ├── common_layers.py          # 自 v1/v2 抽出的共用層（PositionalEmbedding, ChordEncoder, MHAttention）
-│   ├── hum_chord_transformer_v3.py  # 主模型（8 層雙向 Transformer + Gated Cross-Attention）
-│   └── style_loss_v3.py          # 閉式期望 Gram 矩陣 + 節奏調變譜可微風格損失
-├── dataloader/
-│   ├── pop_common.py             # 自 v1 抽出的共用常數、MIDI/標註解析與原子寫檔
-│   ├── POPloader_v3.py           # POP909 四聲部 16 分格點 Dataset 與快取
-│   ├── hum_degrade_v3.py         # 擬哼唱退化模擬器 g(mel; θ_g, σ) 與 F0 量化
-│   ├── humtrans_v3.py            # HumTrans 讀取、pYIN/CREPE F0 抽取與格點對齊
-│   ├── humtrans_v35.py           # v3.5 (A) ErrorBank 真實誤差移植 + (C) 真人哼唱樣本
-│   └── augment_v35.py            # v3_AH POP909 移調 (-5..+6) 與力度增強
-├── src/
-│   ├── eval_utils.py             # 自 v1 抽出的共用指標與以歌為單位 Bootstrap CI
-│   ├── train_v3.py               # v3 訓練（L_CE + λ(τ) L_style）
-│   ├── train_v35.py              # v3.5 / v3_AH 訓練（加入 ErrorBank、真人樣本、MIDI 增強）
-│   ├── validate_v3.py            # H1–H4 假設檢定、λ ablation 與客觀指標評估
-│   ├── real_hum_v3.py            # 真人哼唱測試（HumTrans TEST → POP909 test）
-│   ├── generate_v3.py            # 由左到右抽樣、渲染 MIDI/WAV 與生成試聽網頁
-│   ├── demo_v3.py                # 展示用對比生成（原曲 / 切除 / 多種哼唱補回）
-│   └── pack_demo_v3.py           # 將 showcase.html 音檔轉 MP3 內嵌成單一可攜 HTML
-├── analysis/
-│   ├── f0_utils.py               # 自 v1 抽出的 F0 抽取、best_lag 對齊與誤差拆解
-│   ├── fit_degrade_v3.py         # 從 HumTrans 擬合退化參數 θ_g 與等效強度 σ*
-│   └── h2_interaction_v35.py     # v3_AH 2×2 交互作用 Δ_int 檢定
-├── scripts/                      # 可重現實驗範例腳本
-├── docs/                         # 組員導讀與文件
-│   ├── architecture.md
-│   ├── experiments_and_limitations.md
-│   ├── extending_guide.md
-│   ├── meeting_checklist.md
-│   └── assets/
-└── legacy/                       # 歸檔的 v1/v2 原始程式（見 legacy/README.md）
+```mermaid
+flowchart LR
+    subgraph Web["前端 frontend/ (React 19 + Vite)"]
+        UI["Piano Roll / 可編輯和弦軌 / 波形裁切"]
+        Synth["FluidSynth AudioWorklet 即時播放"]
+        UI --> Synth
+    end
+
+    subgraph API["後端 backend/ (FastAPI + hum2edit)"]
+        HT["Dynamic HumTrans<br/>(CNN + DP 哼唱轉譜)"]
+        Gen["V5A3 / 符號補全模型<br/>(雙向 Transformer + Gated CA)"]
+        Merge["Event-Preserving Merger<br/>(完整性驗證與合併)"]
+        HT --> Gen --> Merge
+    end
+
+    subgraph Core["研究與訓練主線"]
+        Data["dataloader/ + splits/<br/>(POP909 / POP909-CL / HumTrans)"]
+        Models["models/ + src/ + analysis/<br/>(v3 / v3_AH / v5a3)"]
+        Exp["experiments/paper_metrics/<br/>(16 小節評估指標)"]
+        Data --> Models --> Exp
+    end
+
+    UI -- "POST /api/humming/transcribe" --> HT
+    UI -- "POST /api/generate" --> Gen
+    Merge -- "Edited MIDI" --> UI
 ```
 
-> **說明**：`models/common_layers.py`、`dataloader/pop_common.py`、`src/eval_utils.py`、`analysis/f0_utils.py` 為搬遷時從舊版抽出的純淨共用模組，使主線程式完全不依賴 `legacy/`。
+---
+
+## 目錄結構總覽
+
+| 目錄 / 檔案 | 說明 |
+|---|---|
+| **[frontend/](frontend/)** | React 19 + TypeScript + Vite 6 網頁編輯器（FluidSynth 合成、Canvas Piano Roll、可編輯和弦軌、倒數節拍器錄音、SVG 波形裁切） |
+| **[backend/](backend/)** | FastAPI 整合後端與 `hum2edit` 模組化推論／合併驗證管線（含 `temp_v5a3` 整合服務、`tests/`、`tools/`、`vendor/` 放置說明） |
+| **[report/](report/)** | 最終報告 `Hum2Edit_Final_Report.pdf` 與 Overleaf-ready `latex/` 原始碼（含向量圖、UI 截圖與 `metrics_16bars.*`） |
+| **[models/](models/)** | 核心模型定義（`common_layers.py`、`hum_chord_transformer_v3.py`、`hum_chord_transformer_v5a3.py`、`style_loss_*.py`） |
+| **[dataloader/](dataloader/)** | POP909 / POP909-CL 16 分格點 tokenizer、HumTrans 讀取、退化模擬、自由速度變形、自動移調與 MIDI 增強 |
+| **[src/](src/)** | 訓練、評估、推論、Demo 網頁與紀錄工具（涵蓋 `v3` 與 `v5a3`） |
+| **[analysis/](analysis/)** | F0 抽取對齊（`f0_utils.py`）、哼唱退化參數擬合（`fit_degrade_v3.py`）與交互作用檢定 |
+| **[experiments/](experiments/)** | 論文指標與對照實驗評估腳本（見 [experiments/paper_metrics/README.md](experiments/paper_metrics/README.md)） |
+| **[scripts/](scripts/)** | 可重現實驗範例腳本 |
+| **[splits/](splits/)** | 資料集切分設定（song-disjoint split，防資料洩漏） |
+| **[docs/](docs/)** | 專案導讀與設計文件（`architecture.md`、`v5a3_*.md`、以及自 Web 原型整併的 [docs/web_pipeline/](docs/web_pipeline/)） |
+| **[legacy/](legacy/)** | 歸檔的早期 `v1` / `v2` 與未再使用的 `v3` / `v3.5` 腳本（不影響主線） |
+| `requirements.txt` / `.env.example` | 模型訓練／研究端套件相依與資料集路徑範本 |
+
+> **大型檔案與外部依賴**（均已由 `.gitignore` 排除，不會提交至 Git）：
+> `data/`（POP909 / POP909-CL / HumTrans）、`runs/`（訓練 checkpoint 如 `best.pt`）、`frontend/node_modules/`、`frontend/dist/`、`backend/vendor/humming_transcription/`。
 
 ---
 
 ## 快速開始
 
-### 1. 安裝環境與設定資料路徑
+### A. 啟動 Hum2Edit 網頁編輯器（前端 + 後端）
+
+1. **啟動後端（port `8010`）**：詳見 [backend/README.md](backend/README.md)（含 Python 套件安裝、`Dynamic HumTrans` 放置說明與 Windows / Linux 啟動指令）。
+2. **啟動前端（port `5173`）**：詳見 [frontend/README.md](frontend/README.md)：
+   ```bash
+   cd frontend
+   npm ci
+   npm run dev -- --config vite.temp-v5a3.config.ts --host 127.0.0.1 --port 5173 --strictPort
+   ```
+3. 開啟瀏覽器前往 `http://127.0.0.1:5173`。若暫無後端與權重，可改用純前端 `mock` 模式體驗 UI。
+
+### B. 模型訓練、評估與離線推論
+
 ```bash
 pip install -r requirements.txt
 cp .env.example .env
-# 在終端機匯入環境變數（Linux/macOS）：
+# 設定資料集路徑：
 export POP909_ROOT=/path/to/POP909-Dataset/POP909
+export POP909_CL_ROOT=/path/to/POP909-CL-Dataset
 export HUMTRANS_ROOT=/path/to/HumTrans
 ```
-*(若暫無資料集，可先執行離線自我檢查驗證模型與退化器邏輯：`python models/hum_chord_transformer_v3.py`、`python dataloader/hum_degrade_v3.py`。)*
 
-### 2. 建置快取與擬合哼唱參數
-```bash
-python dataloader/POPloader_v3.py                         # 建 POP909 快取並驗證與 v1 一致
-python analysis/fit_degrade_v3.py --limit 300             # 擬合 θ_g 與 σ* → runs/hum_fit_v3/fit.json
-python dataloader/humtrans_v35.py --build --jobs 16       # 建 HumTrans TRAIN/VALID 快取（嚴禁建 TEST）
-python dataloader/augment_v35.py --build --jobs 16        # 建 POP909 12 種移調快取（v3_AH 用）
-```
-
-### 3. 訓練、評估與 Demo
-```bash
-T=runs/hum_fit_v3/fit.json
-# 訓練 v3_AH 主模型（A 誤差移植 + C 真人樣本 + POP909 增強）
-python src/train_v35.py --chord rel --theta $T --aug
-
-# 驗證 H1–H4（報告數字用 --split test）
-python src/validate_v3.py --rel runs/v35_rel_lam0.5_bank0.5_real0.5_s0_aug_thfit --fit $T --split test
-
-# 真人哼唱測試（HumTrans TEST，僅供最終評估）
-python src/real_hum_v3.py runs/v35_rel_lam0.5_bank0.5_real0.5_s0_aug_thfit --fit $T --n 100 --listen 6
-
-# 產出多風格對比試聽網頁
-python src/demo_v3.py runs/v35_rel_lam0.5_bank0.5_real0.5_s0_aug_thfit --fit $T --n 4
-```
-
-更多執行範本見 [scripts/run_v3_example.sh](scripts/run_v3_example.sh) 與 [scripts/run_v35_ah_example.sh](scripts/run_v35_ah_example.sh)。
+- **`v5a3`（最新整合基準線）**：詳見 [docs/v5a3_overview.md](docs/v5a3_overview.md) 與 [docs/v5a3_readme.md](docs/v5a3_readme.md)。
+- **`v3` / `v3_AH`**：詳見 [scripts/run_v3_example.sh](scripts/run_v3_example.sh) 與 [scripts/run_v35_ah_example.sh](scripts/run_v35_ah_example.sh)。
+- **論文 16 小節指標評估**：詳見 [experiments/paper_metrics/README.md](experiments/paper_metrics/README.md)。
 
 ---
 
-## 團隊文件索引
+## 文件索引
 
-- **[docs/architecture.md](docs/architecture.md)**：圖一 vs 圖二比較、四聲部表示法、圖二式 (1)–(15) 程式碼對照表、圖表與實作差異清單
-- **[docs/experiments_and_limitations.md](docs/experiments_and_limitations.md)**：資料集切分防漏規則、既有實驗結果（H1–H4、真人 `hum_acc`）與已知限制
-- **[docs/extending_guide.md](docs/extending_guide.md)**：組員後續接手修改介面地圖（換前端、修 H2 相對和弦、改解碼、擴充伴奏）
-- **[docs/meeting_checklist.md](docs/meeting_checklist.md)**：向學長交接開會時必問的資產與確認清單
-- **[docs/v5a3_overview.md](docs/v5a3_overview.md)**：**`v5a3` 整併導讀**（逐格和弦 token、`POP909-CL` 支援、自由速度 `--arch {v5a1, v5a2}`、`runlog` 與評估工具；詳見 [v5a3_readme.md](docs/v5a3_readme.md) 與 [v5a3_spec.md](docs/v5a3_spec.md)）
-- **[experiments/paper_metrics/README.md](experiments/paper_metrics/README.md)**：論文指標評估腳本說明
+| 文件 | 內容 |
+|---|---|
+| **[report/README.md](report/README.md)** | 最終報告 PDF、Overleaf LaTeX 結構與重新編譯說明 |
+| **[frontend/README.md](frontend/README.md)** | 前端架構、功能清單與啟動／測試指令 |
+| **[backend/README.md](backend/README.md)** | 後端 API、Dynamic HumTrans 整合、Windows/Linux 啟動說明 |
+| **[docs/architecture.md](docs/architecture.md)** | 提案 vs `v3_AH` 架構解析、四聲部表示法與公式對照 |
+| **[docs/v5a3_overview.md](docs/v5a3_overview.md)** | `v5a3` 逐格和弦、`POP909-CL` 與自由速度哼唱導讀 |
+| **[docs/experiments_and_limitations.md](docs/experiments_and_limitations.md)** | 切分防漏規則、既有實驗結果與限制整理 |
+| **[docs/extending_guide.md](docs/extending_guide.md)** | 後續擴充與修改介面地圖 |
+| **[docs/web_pipeline/](docs/web_pipeline/)** | `hum2edit` 模組化管線架構、MIDI I/O、representation 與 style loss 文件 |
+| **[experiments/paper_metrics/README.md](experiments/paper_metrics/README.md)** | 論文指標評估腳本說明 |

@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/allenCHIUtw/DLMusic115-1_FinalProject_Xpe",
+  "commit": "ef0c26ae526ef31c5749cff3b8a0d333123befeb",
+  "sha256": {
+    "Models/hum_chord_transformer_v5a3.py": "34b14ce4cfec639401835932f1c8e92bfe05275d4664ae78c0c5a8b287b06c06",
+    "Models/simple_transformer.py": "ee02e6ca408e9e21f05c99dc5cce0ca3abbe5d451fb0ac2c96033962f0519da8",
+    "dataloader/POPloader.py": "6269f495330c2cb11a316ec803040ff05082a0b335da4f481c36d78af5b5c662",
+    "dataloader/POPloader_v5a3.py": "564e5b0c89e6148db6a6620586c358682bb3f231382f7a2079330aa9c81011a8",
+    "dataloader/chord_timeline_v5a3.py": "67fda1b99f2f640a2e089f37f2ba104affe29ffae070b1949ca07a3d26386ae4",
+    "dataloader/hum_degrade_v5a3.py": "17902aa822c80a013ab66666b8b83b58c4f9b75b8c2f237c1f2a7694f7135f84",
+    "dataloader/hum_draft_v5a3.py": "02dba30e491d5363b0b40ce8acef042cf23bb4105378ffcbc8c04e4de402fce2",
+    "dataloader/hum_warp_v5a3.py": "30d960bbc48b3e693cc76790ec1eb2f8c7b23a768d35bba32657eab9aa48bd01",
+    "src/generate_v5a3.py": "0dca094593f5fd0c3d5edb6dffc3f1051ab572b74843cf392fe77b5d5b3cc341",
+    "src/validate.py": "cf772991b7c007197703e157a9297419c5a6a6b0d48441f538f4b4cbc9cfdb42",
+    "Models/adapter.py": "6f6e160ed4b1397e136b871121aeb24b1b7dca5509111c3cec8fd32d9b27abaf"
+  }
+}

@@ -1,0 +1,388 @@
+% Hum2Edit: manuscript centered on the evaluated 16-layer model.
+% Uses the accompanying ISMIR template and bibliography.
+% Results are transcribed from the archived 16-bar restoration evaluation.
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{ismir}
+\usepackage{amsmath,amssymb,cite,url}
+\usepackage{graphicx}
+\usepackage{color}
+\usepackage{booktabs,longtable,array,placeins}
+
+\title{Hum2Edit: Humming-Guided Symbolic Music Infilling for Local MIDI Editing}
+\oneauthor
+  {Ching-Ming Hu, Shih-Lun Chiu, Hui-Ping Chen, Chi-Lun Lo}
+  {}
+\def\authorname{C.-M. Hu, S.-L. Chiu, H.-P. Chen, and C.-L. Lo}
+\usepackage[bookmarks=false,pdfauthor={\authorname},pdfsubject={Humming-guided symbolic music infilling},hidelinks]{hyperref}
+\sloppy
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Local MIDI editing often requires familiarity with music theory and piano-roll tools. We present \textbf{Hum2Edit}, a humming-guided framework designed to let users revise MIDI arrangements by humming a desired melody, without requiring extensive music theory knowledge. Given the musical context surrounding a selected span and a melody guide, a 16-layer bidirectional Transformer generates replacement melody and accompaniment. The framework combines relative-pitch guide conditioning, optional chord guidance, and MIDI merging that preserves unrelated source events. In a restoration evaluation using simulated humming guides, the model achieves an onset--pitch (COnP) F1 of 0.4507 without chord conditions and 0.5643 with chord annotations at the lowest tested degradation setting. Comparisons include heuristic baselines and two CA2 configurations. We also describe a browser interface for recording, transcription, and MIDI editing; end-to-end usability with real humming remains to be evaluated.
+
+\end{abstract}
+
+\section{Introduction}\label{sec:introduction}
+
+Symbolic music supports precise editing, but revising a short phrase inside an existing MIDI arrangement still requires knowledge of piano-roll tools, quantization, and accompaniment. Humming offers an accessible way to specify a melodic idea while retaining structured MIDI output.
+
+We formulate this task as \textbf{humming-guided symbolic music infilling}. Let a source piece be partitioned into preceding context $A$, target span $B$, and following context $C$. Given $(A,C)$ and a monophonic guide $H$, the model generates a replacement $\widehat{B}$ containing melody and accompaniment. The replacement has the same duration as $B$. Unrelated source notes and retained MIDI events are preserved during merging, subject to the boundary policy in Section~\ref{subsec:merging}.
+
+Three practical challenges motivate this design. First, hummed melodies contain tuning errors, octave changes, missed notes, fragmented notes, and timing deviations. Second, generated accompaniment must fit both the guide and the surrounding arrangement. Third, replacing a span must retain source metadata and handle notes that cross its boundaries explicitly.
+
+Our contributions are:
+\begin{itemize}
+  \item A 16-layer bidirectional masked Transformer with a four-stream symbolic representation, relative-pitch humming conditioning, gated cross-attention, and optional pitch-class-set chord conditioning.
+  \item A full-gap training pipeline with role-preserving augmentation, accompaniment-track dropout, parametric humming degradation, and legal left-to-right decoding.
+  \item A modular MIDI replacement workflow with event-integrity checks, together with a browser interface for recording, trimming, transcription, comparison, and export.
+  \item A 16-bar restoration evaluation with heuristic baselines, two configurations of Composer's Assistant 2 (CA2), multiple degradation strengths, and paired chord-condition comparisons.
+\end{itemize}
+
+\section{Related Work}\label{sec:related_work}
+
+\subsection{Symbolic Music Infilling}
+Prior work studies local symbolic editing through melody infilling and polyphonic inpainting. Melody Infilling~\cite{tan2022melody} uses bidirectional musical context and structural cues. Polyffusion~\cite{min2023polyffusion} applies diffusion to polyphonic score generation with internal and external controls. MUSIB~\cite{araneda2023musib} provides a score-inpainting benchmark, while MIDI-RWKV~\cite{zhouzheng2025midirwkv} explores long-context symbolic infilling with attribute guidance. Composer's Assistant 2 (CA2)~\cite{malandro2024ca2} provides interactive multi-track infilling with fine-grained controls, including rhythmic conditioning. We adapt its pretrained model as an external comparison in two guide-conditioned configurations. Our system focuses on a monophonic melody guide for joint melody and accompaniment replacement, using a bidirectional masked backbone and sequential generation within the missing span.
+
+\subsection{Humming Transcription and Interactive Editing}
+HumTrans~\cite{liu2023humtrans} provides paired humming recordings and melody annotations. Dynamic HumTrans~\cite{gupta2024dynamichumtrans} combines CQT-based neural models with dynamic programming for note transcription. Our application provides a transcription service based on this implementation, with locally supplied compatible weights. The symbolic model consumes the resulting MIDI guide; the quantitative experiments below use simulated guides rather than a complete audio-to-edit benchmark. POP909~\cite{wang2020pop909} and its processed chord-annotated form provide the symbolic training and evaluation material. We use POP909-CL chord annotations associated with BACHI~\cite{yao2026bachi} for the chord-conditioned experiments.
+
+\section{Methodology}\label{sec:methodology}
+
+\figref{fig:pipeline} summarizes the proposed symbolic workflow. During training, a clean target melody is extracted from $B$ and degraded to produce the guide. During inference, the guide is supplied independently as monophonic MIDI. The original target notes do not enter the model's musical input.
+
+\input{figures/fig1_pipeline.tex}
+
+\subsection{Representation and Context Construction}\label{subsec:representation}
+
+The evaluated model uses $4/4$ music quantized to a sixteenth-note grid with 16 steps per bar. Training windows span 16 bars ($T=256$), with gaps of $m\in\{2,4\}$ bars. Musical time is explicit: a rest is a valid observation, whereas padding denotes unavailable time. The implementation maintains separate validity, target, and supervision masks. A bounded inference window may be shorter near the extent of a source file; batching uses padding rather than treating missing time as observed silence.
+
+At each step, music is represented by
+\begin{equation}
+  x_t=(x_t^{\mathrm{mel}},x_t^{\mathrm{bass}},x_t^{\mathrm{harm}},x_t^{\mathrm{vel}}).
+\end{equation}
+\tabref{tab:streams} lists the prediction classes. Each stream has distinct additional \texttt{MASK} and \texttt{PAD} input symbols, yielding input vocabulary sizes $(132,132,4098,11)$. Padding symbols are excluded from prediction targets. All valid target cells begin as \texttt{MASK}; ground-truth target tokens are stored separately from the conditions.
+
+\begin{table}[t]
+  \centering\small
+  \begin{tabular}{@{}lrl@{}}
+    \toprule
+    Stream & Classes & Prediction content \\
+    \midrule
+    Melody & 130 & Pitch 0--127, HOLD, REST \\
+    Bass & 130 & Pitch 0--127, HOLD, REST \\
+    Harmony & 4096 & Onset pitch-class bitset \\
+    Velocity & 9 & Eight bins and NO\_VEL \\
+    \bottomrule
+  \end{tabular}
+  \caption{Four-stream output representation. MASK and PAD are input-only symbols.}
+  \label{tab:streams}
+\end{table}
+
+The melody stream takes the highest melody onset when multiple onsets fall in one cell. The bass stream takes the lowest accompaniment onset below MIDI pitch 55. The remaining accompaniment onsets form a 12-bit pitch-class set. Velocity encodes the mean velocity of genuine onsets in a cell into eight bins; cells without onsets receive \texttt{NO\_VEL}. Start and end times use nearest-grid rounding with ties to even, and retained notes have at least one cell of duration. Later monophonic onsets truncate preceding notes.
+
+Harmony decoding assigns pitch classes to G3--F\#4 and sustains them until the next harmony onset or eight cells, whichever comes first. Thus this representation compresses voicing, individual durations, and per-note dynamics. Generated melody, bass, and harmony route to the source roles \texttt{MELODY}, \texttt{BRIDGE}, and \texttt{PIANO}, respectively. This routing does not reconstruct the original accompaniment voice allocation.
+
+\subsection{Guide Alignment and Humming Features}\label{subsec:humming}
+
+The symbolic inference interface accepts non-overlapping monophonic MIDI. Its default alignment interprets the guide in local beats measured from the beginning of $B$, preserving leading and trailing rests. Short guides leave trailing silence; guides exceeding the gap are rejected. An explicit duration-fitting option scales the complete MIDI extent, including rests, to the gap duration. Alignment does not consult hidden target notes.
+
+For each guide cell, let $p_t$ denote pitch, $v_t$ the voiced indicator, and $o_t$ the onset indicator. Relative pitch is
+\begin{equation}
+  r_t=\begin{cases}
+  p_t-\operatorname{median}_{s:v_s=1}p_s,&v_t=1,\\
+  0,&v_t=0.
+  \end{cases}
+\end{equation}
+The median reference is defined as zero for an entirely unvoiced guide. The encoder combines a discrete relative-pitch embedding with a continuous feature projection and positional encoding:
+\begin{equation}\label{eq:hum}
+\begin{aligned}
+  f_t={}&[r_t/12,\;v_t\sin(2\pi r_t/12),\\
+         &v_t\cos(2\pi r_t/12),\;v_t,\;o_t],\\
+  z_t={}&E_{\mathrm{rel}}(r_t,v_t)+\operatorname{MLP}_h(f_t)+\mathrm{PE}(t).
+\end{aligned}
+\end{equation}
+The discrete relative pitch is rounded and clipped to $[-24,24]$, with a separate unvoiced category. The continuous branch retains the continuous relative-pitch feature. A learned null token is prepended to the valid gap features to form memory $Z$. Guide dropout masks the guide keys while leaving the null token available. Relative-pitch conditioning removes a global pitch offset from the guide, leaving the output register and tonal placement to the musical context and any chord conditions.
+
+\subsection{Sixteen-Layer Conditional Transformer}\label{subsec:architecture}
+
+The backbone has $L=16$ pre-layer-normalized blocks, hidden dimension $D=256$, eight attention heads, and dropout 0.1. The four input embeddings are summed, scaled by $\sqrt{D/4}$, and augmented with sinusoidal positions. Optional chord guidance uses a binary pitch-class vector $c_t\in\{0,1\}^{12}$ projected by a $12\rightarrow64\rightarrow256$ MLP with GELU activation. Its output is added only at valid target cells where chord information is available and enabled:
+\begin{equation}\label{eq:music}
+\begin{aligned}
+  h_t^{(0)}={}&\sqrt{D/4}\sum_s E_s(x_t^s)+\mathrm{PE}(t)\\
+             &+a_t\operatorname{MLP}_c(c_t),
+\end{aligned}
+\end{equation}
+where $a_t$ combines target, validity, availability, and chord-enable masks. Input dropout follows this sum.
+
+Each block applies bidirectional musical self-attention, gated cross-attention to the guide memory, and a feed-forward network. Writing $h$ for its input and $\mathcal{D}$ for dropout, block $\ell$ computes
+\begin{equation}\label{eq:block}
+\begin{aligned}
+ u={}&h+\mathcal{D}\!\left(\operatorname{SA}_{\ell}(\operatorname{LN}_1(h))\right),\\
+ v={}&u+\tanh(\alpha_{\ell})\mathcal{D}\!\left(\operatorname{CA}_{\ell}(\operatorname{LN}_2(u),Z)\right),\\
+ h'={}&v+\mathcal{D}\!\left(\operatorname{FFN}_{\ell}(\operatorname{LN}_3(v))\right).
+\end{aligned}
+\end{equation}
+Each scalar $\alpha_{\ell}$ is initialized to zero. The feed-forward width is $4D$ with GELU activation and dropout. Musical attention masks padding but uses no causal mask, so every prediction can access both visible sides of the gap. After a final LayerNorm, four linear heads predict the streams independently conditional on the shared hidden state. The guide encoder consists of the embedding and feature-projection operations in Eq.~\eqref{eq:hum}, followed by memory normalization.
+
+\input{figures/fig2_architecture.tex}
+
+\subsection{Training and Sequential Decoding}\label{subsec:training}
+
+\textbf{Full-gap supervision.} All valid cells in $B$ remain masked during training. A single forward pass predicts the entire gap; correct prefixes are not supplied as training input. For a batch of $N$ windows with target masks $M_i$, the objective is
+\begin{equation}\label{eq:loss}
+ \mathcal{L}=\frac{1}{N}\sum_{i=1}^{N}\sum_s
+ \frac{1}{|M_i|}\sum_{t\in M_i}-\log p_{\theta,s}(x_{i,t}^{s}\mid\widetilde{X}_i,H_i,C_i),
+\end{equation}
+where $C_i$ denotes optional chord conditions and $\widetilde{X}_i$ contains a fully masked gap. The reported checkpoint uses cross-entropy alone with equal stream weights.
+
+\textbf{Joint augmentation.} Training applies a legal integer transposition in $[-5,+6]$ semitones and velocity scaling sampled from $\mathcal{U}(0.8,1.2)$. The token augmentation preserves the original melody/bass/harmony allocation while shifting pitch tokens and rotating harmony pitch-class bits; chord labels are transposed consistently.
+
+\textbf{Parametric guides and dropout.} Training guides are synthesized from the clean target melody with pitch and timing perturbations to approximate humming errors. A scalar $\sigma$ controls the overall degradation strength by scaling perturbation magnitudes and event probabilities; during training, $\sigma\sim\mathcal{U}(0,0.9)$. Humming and chord conditions are independently dropped with probability 0.15. Accompaniment-track dropout removes BRIDGE only, PIANO only, or both with probability 0.1 each; these outcomes are mutually exclusive, leaving both tracks present with probability 0.7. Track removal applies throughout the context and target, including boundary ties. Details of guide simulation are provided in Appendix~\ref{app:guide-simulation}.
+
+\textbf{Optimization.} We configure AdamW with learning rate $3\times10^{-4}$, weight decay 0.01, 500 warmup steps followed by cosine decay, batch size 16, and gradient clipping at norm 1. The training budget is at most 80 epochs with early-stopping patience 10. Checkpoint selection uses the mean full-gap validation cross-entropy of chord-enabled and chord-disabled modes.
+
+\textbf{Decoding.} Inference begins with a completely masked gap and fills one time cell at a time from left to right, feeding predictions back into the musical input. Each step recomputes the bidirectional network with the full guide memory. Sampling uses temperature 0.8. Melody and bass HOLD tokens require an active note or a valid visible continuation. Velocity is constrained to an onset bin when any stream produces an onset, and to \texttt{NO\_VEL} otherwise. This produces a sequential generation process from a network trained with full-gap masking.
+
+\section{Application and MIDI Replacement}\label{sec:prototype}
+
+\subsection{Web-Based Editing Interface}
+Hum2Edit provides a browser-based interface for local MIDI editing via humming, featuring piano-roll visualization and audio playback. Users import a MIDI file, select target bars, and record or upload a melody; Dynamic HumTrans transcribes the audio into a symbolic guide aligned to the selected span. Users may optionally specify a chord progression before invoking the generation backend to produce replacement melody, bass, and harmony, then compare the original and edited versions prior to export. Screenshots and a walkthrough are provided in Appendix~\ref{app:web-interface}.
+
+The reported experiments evaluate the symbolic model using simulated guides rather than live browser vocal input; deployment of the evaluated checkpoint in the default browser configuration has not been verified.
+
+\subsection{Event-Preserving MIDI Merging}\label{subsec:merging}
+The complete source event stream is retained separately from the bounded model context. The generated span replaces $B$ without changing its duration. The merger preserves source notes that do not intersect $B$, as well as retained non-note events and their within-tick ordering. Original notes crossing from $A$ into $B$ are truncated at the boundary unless a valid generated incoming tie extends the same visible note. Original tails originating in $B$ and continuing into $C$ are removed. Generated key-down notes end within $B$.
+
+After merging, we verify that unrelated source notes and retained MIDI events are preserved in the exported file. These checks help ensure that editing the selected span does not unintentionally alter the rest of the arrangement.
+
+\section{Experiments}\label{sec:experiments}
+
+\subsection{Protocol and Metrics}
+We report the archived 16-bar restoration evaluation, using 1,184 windows from 85 test song groups. Each window contains six bars of $A$, four bars of $B$, and six bars of $C$, with a four-bar hop. Group assignments follow the stored dataset split. The same trained checkpoint is evaluated with chord conditions disabled and enabled, at guide-degradation strengths $\sigma\in\{0,0.5,0.9\}$ and generation seeds $\{0,1,2\}$. Scores from valid generations are averaged across seeds within each case and then across cases. This evaluation measures reconstruction from degraded source melodies, rather than adherence to newly composed user intent.
+
+Guides are generated once per case and degradation setting, quantized to MIDI, and read back for evaluation. They retain aligned positions and rests. Chord-enabled evaluation supplies the target span's CL chord annotations as additional conditions; it does not estimate these chords from $A,C$.
+
+We report onset--pitch (COnP) and onset--pitch--offset (COnPOff) F1 scores using one-to-one matching of deduplicated notes within $B$. COnP requires matching onset and pitch, with an onset tolerance of 50 ms in the evaluator's fixed-time conversion. COnPOff additionally requires an offset tolerance of the larger of 50 ms and 20\% of the reference duration. Skyline COnP evaluates a common highest-sounding-pitch projection and is distinct from native melody-role accuracy. Additional evaluation results are reported in Appendix~\ref{app:complete-metrics}; complete evaluation records are retained in the supplementary JSON and CSV files.
+
+Heuristic baselines include leaving the gap blank, copying the preceding four bars, using an excerpt from another song, using the input guide alone, and combining the guide with preceding accompaniment. We additionally evaluate two configurations of the pretrained CA2 model on the same 16-bar windows, guides, degradation settings, and seeds.
+
+\textbf{CA2 configurations.} We use the official CA2 v2.1.0 unjoined infilling checkpoint without retraining. Both configurations receive the full six-bar context on each side and no chord annotations. Let $B'$ denote the shared degraded guide MIDI. \emph{CA2 rhythm} uses only the onset and duration information of $B'$ as melody-rhythm control and regenerates melody and accompaniment within $B$. \emph{CA2 keep} retains the pitches and timing of $B'$ as the melody and generates only accompaniment. Sampling uses temperature 1.0, top-$p$ 0.85, and top-$k$ 50, with a maximum of 3,300 generated tokens. The complete context is retained, using an input cap of 8,192 tokens.
+
+\begin{table}[t]
+  \centering\small
+  \begin{tabular}{@{}lrrr@{}}
+    \toprule
+    System ($\sigma=0$) & COnP & COnPOff & Skyline COnP \\
+    \midrule
+    Original reference & 1.0000 & 1.0000 & 1.0000 \\
+    Blank & 0.0000 & 0.0000 & 0.0000 \\
+    Copy previous bars & 0.2706 & 0.1664 & 0.1679 \\
+    Other-song excerpt & 0.0549 & 0.0160 & 0.0211 \\
+    Input guide only & 0.0441 & 0.0370 & 0.0515 \\
+    Guide + previous acc. & 0.2315 & 0.1415 & 0.1152 \\
+    \midrule
+    CA2 rhythm & 0.3567 & 0.2706 & 0.2614 \\
+    CA2 keep & 0.1750 & 0.1223 & 0.0949 \\
+    \midrule
+    Hum2Edit, chords off & 0.4507 & 0.2946 & 0.4465 \\
+    Hum2Edit, chords on & 0.5643 & 0.3155 & 0.4687 \\
+    \bottomrule
+  \end{tabular}
+  \caption{16-bar restoration results at the lowest degradation setting. COnP and COnPOff use all notes in the gap; higher is better. Chords on uses additional target-span annotations.}
+  \label{tab:baselines}
+\end{table}
+
+\subsection{Restoration and Chord Conditions}
+At $\sigma=0$, Hum2Edit has higher all-note COnP than the listed heuristic baselines and both adapted CA2 configurations (\tabref{tab:baselines}). CA2 rhythm reaches 0.3567, compared with 0.1750 for CA2 keep. Chord-enabled COnP reaches 0.5643, compared with 0.4507 without chords. As guide degradation increases, restoration COnP decreases in both operating modes, while chord conditions retain a positive gain (\tabref{tab:chords}).
+
+\begin{table}[t]
+  \centering\small
+  \begin{tabular}{@{}rrrr@{}}
+    \toprule
+    $\sigma$ & Chords off & Chords on & Paired gain [95\% CI] \\
+    \midrule
+    0.0 & 0.4507 & 0.5643 & 0.1136 [0.1041, 0.1230] \\
+    0.5 & 0.4135 & 0.5354 & 0.1219 [0.1121, 0.1315] \\
+    0.9 & 0.3651 & 0.4958 & 0.1307 [0.1213, 0.1403] \\
+    \bottomrule
+  \end{tabular}
+  \caption{All-note COnP under guide degradation. Gains and percentile confidence intervals use paired group bootstrap after averaging seeds per case (5,000 resamples), with no multiple-comparison correction.}
+  \label{tab:chords}
+\end{table}
+
+\subsection{Comparison with CA2}
+\tabref{tab:ca2} reports both CA2 configurations and Hum2Edit across all three degradation strengths in the 16-bar setting. CA2 rhythm COnP decreases from 0.3567 to 0.2476, while CA2 keep decreases from 0.1750 to 0.1403. Hum2Edit without chords reaches 0.4507, 0.4135, and 0.3651 at the corresponding strengths.
+
+The configurations provide complementary comparisons. CA2 rhythm receives guide timing without guide pitches, whereas Hum2Edit receives relative-pitch features. CA2 keep preserves the supplied melody rather than repairing it; its melody accuracy therefore reflects the degraded guide itself. Chord-enabled Hum2Edit additionally receives target chord annotations. The observed differences describe these configured systems and do not isolate architecture quality or establish statistical significance.
+
+\begin{table*}[t]
+  \centering\small
+  \begin{tabular}{@{}rlrrr@{}}
+    \toprule
+    $\sigma$ & System & COnP & COnPOff & Skyline COnP \\
+    \midrule
+    0.0 & CA2 rhythm & 0.3567 & 0.2706 & 0.2614 \\
+    0.0 & CA2 keep & 0.1750 & 0.1223 & 0.0949 \\
+    0.0 & Hum2Edit, chords off & 0.4507 & 0.2946 & 0.4465 \\
+    0.0 & Hum2Edit, chords on & 0.5643 & 0.3155 & 0.4687 \\
+    \midrule
+    0.5 & CA2 rhythm & 0.2825 & 0.1848 & 0.1736 \\
+    0.5 & CA2 keep & 0.1514 & 0.0944 & 0.0764 \\
+    0.5 & Hum2Edit, chords off & 0.4135 & 0.2301 & 0.3762 \\
+    0.5 & Hum2Edit, chords on & 0.5354 & 0.2586 & 0.4052 \\
+    \midrule
+    0.9 & CA2 rhythm & 0.2476 & 0.1508 & 0.1365 \\
+    0.9 & CA2 keep & 0.1403 & 0.0817 & 0.0707 \\
+    0.9 & Hum2Edit, chords off & 0.3651 & 0.1825 & 0.2947 \\
+    0.9 & Hum2Edit, chords on & 0.4958 & 0.2175 & 0.3306 \\
+    \bottomrule
+  \end{tabular}
+  \caption{CA2 and Hum2Edit on 16-bar windows with a four-bar target. Scores are averaged within each case and then across cases. CA2 receives no chord annotations; Hum2Edit chords on receives target-span chord annotations.}
+  \label{tab:ca2}
+\end{table*}
+
+\section{Limitations and Future Work}\label{sec:limitations}
+\begin{enumerate}
+  \item \textbf{Representation and timing.} The evaluated model uses three source roles, $4/4$ windows, a sixteenth-note grid, and primarily two- and four-bar training gaps. Pitch-class harmony omits octave-specific voicing and independent note lengths. Finer timing and richer voice representations remain future work.
+  \item \textbf{Simulation and transcription.} Synthetic degradation approximates some guide errors but does not establish robustness to arbitrary real performances. Transcription and quantization can discard timing and pitch detail. A consented real-humming test set and user study are needed.
+  \item \textbf{Direct audio conditioning.} Future work could encode humming audio directly as a conditioning input, without first transcribing it into MIDI. Such an approach could preserve expressive pitch and timing information and reduce dependence on transcription accuracy.
+  \item \textbf{Boundary continuity.} Although the MIDI merging procedure preserves unrelated source events, event-level integrity does not guarantee seamless musical transitions. The supplementary boundary results (Table~\ref{tab:supp-boundary}) suggest that transitions between the generated span and the following context remain challenging. Future work could explore boundary-aware training objectives and refinement strategies.
+\end{enumerate}
+
+\section{Conclusion}\label{sec:conclusion}
+
+We presented Hum2Edit, a humming-guided framework
+for local MIDI editing that generates melody and
+accompaniment conditioned on a melodic guide and
+the surrounding musical context.
+
+In the 16-bar restoration evaluation, Hum2Edit
+achieves higher onset--pitch restoration scores
+than the heuristic baselines and the two adapted
+CA2 configurations. Optional chord conditioning
+further improves restoration accuracy and harmonic
+consistency across the evaluated degradation
+settings.
+
+These results demonstrate the potential of humming
+as a conditioning signal for symbolic music editing.
+Future work will focus on improving boundary
+continuity, incorporating direct audio conditioning,
+and evaluating the framework with real user humming.
+
+{\small\bibliography{refs}}
+
+\clearpage
+\onecolumn
+\appendix
+\section{Simulated Humming Guide Construction}\label{app:guide-simulation}
+
+Training guides are generated from the clean melody in the target span $B$ on a sixteenth-note grid. The simulator first perturbs note structure and timing, then pitch, and finally voicing. A melody note extending into $B$ from the visible context is represented as a continuation without a new onset. Real humming recordings are used to estimate simulator parameters, but do not directly supervise optimization of the infilling model.
+
+\subsection{Degradation Strength and Parameters}
+The scalar $\sigma$ is a dimensionless multiplier rather than a pitch standard deviation. For a perturbation with base parameter $\theta_k$, its effective magnitude is $s_k=\sigma\theta_k$. For a stochastic event, its probability is
+\begin{equation}
+ q_k=\min\{1,\max\{0,\sigma\theta_k\}\}.
+\end{equation}
+Training samples $\sigma\sim\mathcal{U}(0,0.9)$ for each guide. Larger values increase the configured error magnitudes and probabilities, although interactions between operations need not produce a monotonic change in every measured statistic. The global transposition range and drift smoothing scale are fixed independently of $\sigma$.
+
+\begin{table}[htbp]
+  \centering\small
+  \begin{tabular}{@{}llrl@{}}
+    \toprule
+    Component & Parameter & Base value & Application at strength $\sigma$ \\
+    \midrule
+    Global transposition & \texttt{transpose} & 6 & Uniform integer in $\{-6,\ldots,5\}$ semitones \\
+    Global tuning & \texttt{tune} & 0.288195 & Gaussian SD $0.288195\sigma$ semitones \\
+    Interval compression & \texttt{compress} & 0.049718 & Retain $\max(0,1-0.049718\sigma)$ of each deviation \\
+    Octave error & \texttt{octave} & 0.008086 & Probability $q_{\mathrm{octave}}$ per note; shift by $\pm12$ \\
+    Note-pitch error & \texttt{note} & 0.097175 & Gaussian SD $0.097175\sigma$ semitones per note \\
+    Smooth pitch drift & \texttt{drift} & 0.187654 & RMS $0.187654\sigma$ semitones \\
+    Drift smoothing scale & \texttt{drift\_steps} & 32 & Gaussian kernel scale in grid cells; fixed \\
+    Within-note noise & \texttt{within} & 0.184971 & Gaussian SD $0.184971\sigma$ semitones per cell \\
+    Onset jitter & \texttt{jitter} & 0.053823 & Probability $q_{\mathrm{jitter}}$ per onset; shift by $\pm1$ cell \\
+    Note drop & \texttt{drop} & 0.093868 & Probability $q_{\mathrm{drop}}$ per eligible note \\
+    Note split & \texttt{split} & 0.612354 & Probability $q_{\mathrm{split}}$ per note of at least two cells \\
+    Unvoiced cell & \texttt{unvoiced} & 0.170168 & Probability $q_{\mathrm{unvoiced}}$ per sounding cell \\
+    Note-end gap & \texttt{gap} & 0.308164 & Probability $q_{\mathrm{gap}}$ per note of at least two cells \\
+    \bottomrule
+  \end{tabular}
+  \caption{Active guide-simulation components and base parameters, rounded to six decimal places. SD denotes standard deviation and RMS denotes root mean square. Event probabilities are simulator parameters, not directly observed human error rates.}
+  \label{tab:guide-parameters}
+\end{table}
+
+\subsection{Note Structure and Timing}
+The following operations are applied in order, before pitch perturbation.
+\begin{enumerate}
+  \item \textbf{Note drop.} An eligible note with a genuine onset is removed with probability $q_{\mathrm{drop}}$, while retaining at least one note in a nonempty guide. If the removed note directly follows a retained note, the preceding note is extended across it with probability $0.5$; otherwise the removed interval remains silent.
+  \item \textbf{Note split.} A note spanning at least two cells is split with probability $q_{\mathrm{split}}$. The split position is sampled uniformly from its interior cell boundaries. The second part receives a new onset and pitch offset $\delta\in\{-1,0,+1\}$, with probabilities $1/6$, $4/6$, and $1/6$, respectively.
+  \item \textbf{Onset jitter.} A genuine onset is shifted by one cell earlier or later with probability $q_{\mathrm{jitter}}$, with equal probability for each direction. A shift is applied only if it preserves note ordering, positive duration, and non-overlap. A directly adjacent preceding note has its end adjusted to the new onset.
+\end{enumerate}
+
+\subsection{Pitch Perturbations}
+Let $p_i$ be the pitch of note $i$ after structural edits, and let $c$ be the median of these note pitches. Interval compression, octave errors, note-pitch errors, global transposition, and tuning produce
+\begin{equation}
+\begin{aligned}
+ \widetilde{p}_i={}&c+\max(0,1-\sigma\theta_{\mathrm{compress}})(p_i-c)\\
+ &+12b_i d_i+\epsilon_i+\Delta+\tau,
+\end{aligned}
+\end{equation}
+where $b_i\sim\operatorname{Bernoulli}(q_{\mathrm{octave}})$, $d_i$ is equally likely to be $-1$ or $+1$, and $\epsilon_i\sim\mathcal{N}(0,(\sigma\theta_{\mathrm{note}})^2)$. The integer transposition $\Delta$ is uniform over $\{-6,\ldots,5\}$ and the shared tuning offset is $\tau\sim\mathcal{N}(0,(\sigma\theta_{\mathrm{tune}})^2)$.
+
+For cell $t$ within note $i$, continuous pitch is
+\begin{equation}
+ \pi_t=\widetilde{p}_i+\sigma\theta_{\mathrm{drift}}z_t+\eta_t,
+\end{equation}
+where $\eta_t\sim\mathcal{N}(0,(\sigma\theta_{\mathrm{within}})^2)$ independently across cells. To obtain smooth drift $z_t$, Gaussian white noise is convolved with a normalized Gaussian kernel of scale 32 cells, truncated to $\pm96$ cells. The resulting guide-length curve is centered and divided by its RMS; a degenerate curve is set to zero. Thus drift represents correlated pitch movement, whereas $\eta_t$ represents local fluctuation.
+
+\subsection{Voicing and Feature Construction}
+Each sounding cell is independently marked unvoiced with probability $q_{\mathrm{unvoiced}}$. Additionally, the final cell of a note lasting at least two cells is marked unvoiced with probability $q_{\mathrm{gap}}$, representing a short note-end interruption. These operations are combined: a cell must survive both applicable operations to remain voiced. For a note with a genuine onset, its onset flag is placed at its first remaining voiced cell; a fully unvoiced note contributes no onset.
+
+Before neural conditioning, each voiced pitch is expressed relative to the median of all voiced guide cells, as defined in Section~\ref{subsec:humming}. Unvoiced cells have zero relative pitch and a separate voicing indicator. The whole-guide transposition remains active when $\sigma=0$, so this setting need not preserve the original key in the guide MIDI. Relative-pitch normalization removes this uniform offset from the neural features.
+
+\subsection{Parameter Estimation from Recorded Humming}
+The parameter artifact used by the evaluated model was estimated from 20 HumTrans TRAIN recordings, with 20 VALID recordings used for strength calibration. Fundamental frequency was extracted with pYIN, aligned to the paired MIDI, and converted to semitone pitch. The following procedure determines the base parameters in Table~\ref{tab:guide-parameters}.
+
+\textbf{Pitch-error decomposition.} For each recording, the median pitch error within each usable reference note is computed. The median across these note errors gives a global offset; its fractional-semitone residual gives the recording's tuning error. The standard deviation of these tuning errors across recordings sets $\theta_{\mathrm{tune}}$. Slow drift is estimated by Gaussian smoothing of the centered note errors over note-center times, using a one-second scale and excluding each note's own contribution. The median recording-level drift RMS sets $\theta_{\mathrm{drift}}$. For consecutive reference notes with different pitches, the interval slope is
+\begin{equation}
+ \beta=\frac{\sum_i\Delta p_i\Delta h_i}{\sum_i(\Delta p_i)^2},
+\end{equation}
+where $\Delta p_i$ and $\Delta h_i$ are reference and observed intervals. Compression is set to $\operatorname{clip}(1-\operatorname{median}(\beta),0,0.6)$ across recordings. Residual note-error and within-note RMS values initialize their corresponding noise scales.
+
+\textbf{Simulation-based fitting.} Note-pitch noise, within-note noise, octave error, jitter, drop, split, unvoiced, and note-end gap parameters are then jointly adjusted by coordinate search at $\sigma=1$. Initial event parameters come from observed grid statistics. Fitting minimizes
+\begin{equation}
+\begin{aligned}
+ J(\theta,\sigma)&=\sum_{k\in\mathcal{K}}\bigl[\log(0.01+S_k(\theta,\sigma))\\
+ &\hspace{32pt}-\log(0.01+R_k)\bigr]^2,
+\end{aligned}
+\end{equation}
+where $S_k$ and $R_k$ are simulated and recorded-humming statistics. The nine statistics are mean absolute pitch error capped at six semitones; fractions of pitch errors exceeding 0.5 and 1 semitone; the octave-error rate; onset-jitter, missing-note, and extra-onset rates; the unvoiced-cell rate; and the note-end-gap rate. Pitch errors are measured after removing the median guide-to-reference offset. The octave statistic counts notes whose absolute median offset-corrected error exceeds six semitones. Reference onsets are matched one-to-one at the same cell or within one neighboring cell. Jitter is the fraction of matched onsets shifted by one cell; missing and extra onset counts are divided by the reference onset count. Unvoiced statistics exclude reference note-final cells, while note-end gaps are measured at eligible boundaries leading into another sounding cell.
+
+The search uses four coordinate sweeps with a fixed simulation seed and progressively narrower multiplicative candidates. Global transposition and drift smoothing scale remain fixed. Calibration selects $\sigma^*=0.9$ on VALID by minimizing the same objective over $\{0,0.05,\ldots,4\}$ with fitted parameters held fixed. Training uses the range $[0,0.9]$. This calibration is not an independent test of real-humming robustness.
+
+\subsection{Evaluation Guides}
+For the reported restoration evaluation, guide degradation uses $\sigma\in\{0,0.5,0.9\}$. Guides are generated once per case and degradation setting, quantized to MIDI, and read back for evaluation with their aligned positions and rests retained. These synthetic guides support controlled comparisons across degradation strengths.
+
+\clearpage
+\input{appendix_b}
+
+\clearpage
+\input{tables/metrics_16bars.tex}
+
+
+\clearpage
+\section{Individual Contributions of the Team Members}\label{app:contributions}
+% Proposed allocation: confirm individual responsibilities with all authors before submission.
+\begin{itemize}
+  \item \textbf{Ching-Ming Hu:} Symbolic model architecture, guide and chord conditioning, model training, and inference implementation.
+  \item \textbf{Shih-Lun Chiu:} MIDI data preprocessing, symbolic representation, humming degradation and augmentation, and transcription integration.
+  \item \textbf{Hui-Ping Chen:} Experimental design, baseline comparisons, evaluation metrics, quantitative analysis, and result visualization.
+  \item \textbf{Chi-Lun Lo:} Browser interface development, recording and editing workflows, MIDI replacement and export, and end-to-end system integration.
+\end{itemize}
+All team members contributed to project planning, technical discussions, system testing, manuscript preparation, and revision.
+
+\end{document}
