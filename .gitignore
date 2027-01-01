@@ -232,6 +232,7 @@ runs/
 *.npz
 *.tmp
 *.wav
+!frontend/public/audio/metronome.wav
 *.mid
 *.plt
 .plt
